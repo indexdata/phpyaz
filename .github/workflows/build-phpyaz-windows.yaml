@@ -132,7 +132,7 @@ jobs:
           Copy-Item "$prefix\share" yaz-sdk\share -Recurse
 
       - name: Upload YAZ SDK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: yaz-vs${{ matrix.vs }}-x64
           path: yaz-sdk/
@@ -171,7 +171,7 @@ jobs:
           fetch-depth: 1
 
       - name: Download YAZ SDK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: yaz-vs${{ matrix.vs }}-x64
           path: ${{ runner.temp }}/yaz-sdk
