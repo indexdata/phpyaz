@@ -33,12 +33,12 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Checkout YAZ
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: IndexData/yaz
           ref: master
@@ -95,7 +95,7 @@ jobs:
           "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
 
       - name: Cache dependency builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/vcpkg-cache
           key: >-
@@ -132,7 +132,7 @@ jobs:
           Copy-Item "$prefix\share" yaz-sdk\share -Recurse
 
       - name: Upload YAZ SDK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: yaz-vs${{ matrix.vs }}-x64
           path: yaz-sdk/
@@ -166,12 +166,12 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Download YAZ SDK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: yaz-vs${{ matrix.vs }}-x64
           path: ${{ runner.temp }}/yaz-sdk
