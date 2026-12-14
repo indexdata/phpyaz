@@ -1,4 +1,5 @@
-DEBIAN_DIST=""
-UBUNTU_DIST="jammy"
+DEBIAN_DIST="trixie"
+UBUNTU_DIST=""
 VERSION=1.2.5
-NAME=php8.1-yaz
+NAME=php8.4-yaz
+DEB_TARGETS=amd64
