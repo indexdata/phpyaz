@@ -1,78 +1,28 @@
 #!/usr/bin/make -f
-# Sample debian/rules that uses debhelper.
-# This file is public domain software, originally written by Joey Hess. 
 
-# Uncomment this to turn on verbose mode.
-#export DH_VERBOSE=1
+%:
+	dh $@ --with php --buildsystem=autoconf --sourcedirectory=build-yaz
 
-export DH_COMPAT=10
+# phpize generates the extension build system in a disposable directory.
+override_dh_autoreconf:
 
-build: build-stamp
-build-stamp: build-yaz/configure
-	dh_testdir
+override_dh_auto_configure:
+	mkdir -p build-yaz
+	cp config.m4 php_yaz.[ch] build-yaz/
+	cp -r tests build-yaz/
+	cd build-yaz && phpize8.4
+	dh_auto_configure -- --with-php-config=/usr/bin/php-config8.4 --with-yaz
 
-	# Add here commands to compile the package.
-	cd build-yaz; ./configure --with-yaz=/usr/bin
-	cd build-yaz; $(MAKE)
+# The remaining tests require a live external Z39.50 server.
+override_dh_auto_test:
+	NO_INTERACTION=1 REPORT_EXIT_STATUS=1 dh_auto_test -- TESTS="tests/ccl.phpt tests/cql.phpt"
 
-	touch build-stamp
+# dh_php installs both the shared object and the module configuration.
+override_dh_auto_install:
 
-build-yaz/configure: config.m4
-	mkdir build-yaz
-	cp config.m4 debian/yaz.ini php_yaz.[ch] build-yaz
-	cd build-yaz; /usr/bin/phpize
+override_dh_php:
+	dh_php --php-version=8.4
 
-clean:
-	dh_testdir
-	dh_testroot
+override_dh_auto_clean:
+	rm -rf build-yaz
 	rm -f build-stamp
-	rm -fr build-yaz
-	dh_clean
-
-install: build
-	dh_testdir
-	dh_testroot
-	dh_prep
-	dh_installdirs
-
-	cd build-yaz; $(MAKE) EXTENSION_DIR="../debian/tmp`/usr/bin/php-config --extension-dir`" install
-	mkdir -p debian/tmp/etc/php/8.1/mods-available
-	cp debian/yaz.ini debian/tmp/etc/php/8.1/mods-available/yaz.ini
-
-# Build architecture-independent files here.
-binary-indep: build install
-# We have nothing to do by default.
-
-# Build architecture-dependent files here.
-binary-arch: build install
-	dh_testdir
-	dh_testroot
-	dh_installchangelogs
-	dh_installdocs
-	dh_installexamples
-	dh_install
-#	dh_installmenu
-#	dh_installdebconf	
-#	dh_installlogrotate
-#	dh_installemacsen
-#	dh_installpam
-#	dh_installmime
-#	dh_installinit
-#	dh_installcron
-#	dh_installinfo
-#	dh_undocumented
-	dh_installman
-	dh_link
-	dh_strip
-	dh_compress
-	dh_fixperms
-	dh_makeshlibs
-	dh_installdeb
-#	dh_perl
-	dh_shlibdeps 
-	dh_gencontrol
-	dh_md5sums
-	dh_builddeb
-
-binary: binary-indep binary-arch
-.PHONY: build clean binary-indep binary-arch binary install

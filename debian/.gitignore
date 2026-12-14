@@ -1,5 +1,8 @@
-tmp
+tmp/
 files
-php5-yaz.debhelper.log
-php5-yaz.substvars
-php4-yaz
+.debhelper/
+*.debhelper
+*.debhelper.log
+*.substvars
+php8.4-yaz/
+php8.4-yaz-dbgsym/
