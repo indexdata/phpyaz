@@ -1,4 +1,4 @@
-# Build YAZ once per compiler, then reuse it for PHP's TS and NTS builds.
+# Build YAZ once per compiler and architecture, then reuse it for PHP's TS and NTS builds.
 name: Build phpyaz on Windows
 
 on:
@@ -6,29 +6,54 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing PHPYAZ release tag (for example v1.2.5)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  source:
+    name: Resolve PHPYAZ source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate release tag and resolve commit
+        id: source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            test -n "$RELEASE_TAG"
+            git check-ref-format "refs/tags/$RELEASE_TAG"
+            git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+            sha=$(git rev-parse 'FETCH_HEAD^{commit}')
+          else
+            sha=$(git rev-parse HEAD)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   build-yaz:
-    name: Build YAZ (VS ${{ matrix.vs }}, x64)
-    runs-on: ${{ matrix.os }}
+    needs: source
+    name: Build YAZ (VS ${{ matrix.compiler.vs }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.compiler.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - vs: '2022'
-            vs-major: '17'
-            os: windows-2022
-          - vs: '2026'
-            vs-major: '18'
-            os: windows-2025-vs2026
+        arch: [x64] # Add x86 here and in build-phpyaz to enable 32-bit builds.
+        compiler: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"vs":"2022","major":"17","os":"windows-2022"},{"vs":"2026","major":"18","os":"windows-2025-vs2026"}]' || '[{"vs":"2022","major":"17","os":"windows-2022"}]') }}
     defaults:
       run:
         shell: pwsh
@@ -65,15 +90,12 @@ jobs:
           $tclBin >> $env:GITHUB_PATH
           "YAZ_TCL=$($tcl.Name)" >> $env:GITHUB_ENV
 
-      - name: Set up MSVC x64
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          # Discover the latest installation: vsversion caps minor versions at 9.
+      - name: Set up MSVC ${{ matrix.arch }}
+        run: ./.github/scripts/setup-msvc.ps1 -Architecture ${{ matrix.arch }} -VisualStudioMajor ${{ matrix.compiler.major }}
 
       - name: Verify MSVC version
         env:
-          EXPECTED_VS_MAJOR: ${{ matrix.vs-major }}
+          EXPECTED_VS_MAJOR: ${{ matrix.compiler.major }}
         run: |
           if (!$env:VisualStudioVersion -or
               ($env:VisualStudioVersion.Split('.')[0] -ne $env:EXPECTED_VS_MAJOR)) {
@@ -99,20 +121,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/vcpkg-cache
           key: >-
-            ${{ matrix.os }}-x64-vcpkg-${{ steps.vcpkg.outputs.revision }}-${{ hashFiles('.github/workflows/build-phpyaz-windows.yaml') }}
+            ${{ matrix.compiler.os }}-${{ matrix.arch }}-vcpkg-${{ steps.vcpkg.outputs.revision }}-${{ hashFiles('.github/workflows/build-phpyaz-windows.yaml') }}
           restore-keys: |
-            ${{ matrix.os }}-x64-vcpkg-${{ steps.vcpkg.outputs.revision }}-
+            ${{ matrix.compiler.os }}-${{ matrix.arch }}-vcpkg-${{ steps.vcpkg.outputs.revision }}-
 
       - name: Install libraries
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet x64-windows libxml2 libxslt libiconv
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet ${{ matrix.arch }}-windows libxml2 libxslt libiconv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build YAZ with NMAKE
         working-directory: yaz/win
         run: |
-          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
-          & nmake /nologo /f makefile BARCH=x64 DEBUG=0 CPP=cl "TCL=$env:YAZ_TCL" `
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\${{ matrix.arch }}-windows'
+          & nmake /nologo /f makefile BARCH=${{ matrix.arch }} DEBUG=0 CPP=cl "TCL=$env:YAZ_TCL" `
             HAVE_ICU=0 HAVE_LIBXML2=1 HAVE_LIBXSLT=1 HAVE_ICONV=1 `
             "ICONV_DIR=$prefix" "LIBXML2_DIR=$prefix" "LIBXSLT_DIR=$prefix" dll |
             Tee-Object -FilePath nmake-build.log
@@ -120,7 +142,7 @@ jobs:
 
       - name: Stage YAZ SDK and runtime libraries
         run: |
-          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\${{ matrix.arch }}-windows'
           New-Item -ItemType Directory -Force yaz-sdk\include\yaz, yaz-sdk\lib, yaz-sdk\bin | Out-Null
           Copy-Item "$prefix\include\*" yaz-sdk\include -Recurse
           Copy-Item yaz\src\yaz\*.h yaz-sdk\include\yaz
@@ -134,7 +156,7 @@ jobs:
       - name: Upload YAZ SDK
         uses: actions/upload-artifact@v7
         with:
-          name: yaz-vs${{ matrix.vs }}-x64
+          name: yaz-vs${{ matrix.compiler.vs }}-${{ matrix.arch }}
           path: yaz-sdk/
           if-no-files-found: error
 
@@ -146,34 +168,48 @@ jobs:
           }
 
   build-phpyaz:
-    name: Build phpyaz (PHP ${{ matrix.php }}, ${{ matrix.ts }}, VS ${{ matrix.vs }}, x64)
-    needs: build-yaz
-    runs-on: ${{ matrix.os }}
+    name: Build phpyaz (PHP ${{ matrix.build.php }}, ${{ matrix.build.ts }}, VS ${{ matrix.build.vs }}, ${{ matrix.arch }})
+    needs: [source, build-yaz]
+    runs-on: ${{ matrix.build.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.4', '8.6']
-        ts: [ts, nts]
-        include:
-          - php: '8.4'
-            vs: '2022'
-            os: windows-2022
-          - php: '8.6'
-            vs: '2026'
-            os: windows-2025-vs2026
+        arch: [x64] # Keep in sync with build-yaz.
+        # Automatic CI covers two variants; manual runs build all six.
+        build: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[
+          {"php":"8.3","ts":"ts","vs":"2019","yaz-vs":"2022","os":"windows-2022"},
+          {"php":"8.3","ts":"nts","vs":"2019","yaz-vs":"2022","os":"windows-2022"},
+          {"php":"8.4","ts":"ts","vs":"2022","yaz-vs":"2022","os":"windows-2022"},
+          {"php":"8.4","ts":"nts","vs":"2022","yaz-vs":"2022","os":"windows-2022"},
+          {"php":"8.6","ts":"ts","vs":"2026","yaz-vs":"2026","os":"windows-2025-vs2026"},
+          {"php":"8.6","ts":"nts","vs":"2026","yaz-vs":"2026","os":"windows-2025-vs2026"}
+          ]' || '[
+          {"php":"8.3","ts":"ts","vs":"2019","yaz-vs":"2022","os":"windows-2022"},
+          {"php":"8.4","ts":"nts","vs":"2022","yaz-vs":"2022","os":"windows-2022"}
+          ]') }}
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 1
+
+      # Use current packaging instructions even for tags predating this workflow.
+      - name: Checkout packaging instructions
+        uses: actions/checkout@v7
+        with:
+          path: workflow-tools
+          sparse-checkout: .github/windows-install.txt
+          sparse-checkout-cone-mode: false
           fetch-depth: 1
 
       - name: Download YAZ SDK
         uses: actions/download-artifact@v8
         with:
-          name: yaz-vs${{ matrix.vs }}-x64
+          name: yaz-vs${{ matrix.build.yaz-vs }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/yaz-sdk
 
       - name: Set up YAZ runtime libraries
@@ -186,9 +222,10 @@ jobs:
           auto-detect-libs: 'false'
           artifact-naming-scheme: pecl
         with:
-          php-version: ${{ matrix.php }}
-          ts: ${{ matrix.ts }}
-          arch: x64
+          extension-ref: ${{ needs.source.outputs.sha }}
+          php-version: ${{ matrix.build.php }}
+          ts: ${{ matrix.build.ts }}
+          arch: ${{ matrix.arch }}
           build-directory: ${{ runner.temp }}/phpyaz-build
           args: >-
             --with-yaz
@@ -211,12 +248,76 @@ jobs:
           }
           $php = $php[0].FullName
           $extension = $extension[0].FullName
+          $package = Join-Path $env:GITHUB_WORKSPACE 'windows-package'
+          New-Item -ItemType Directory -Force "$package\ext", "$package\bin", "$package\licenses" | Out-Null
+          Copy-Item $extension "$package\ext\php_yaz.dll"
+          Copy-Item "$env:RUNNER_TEMP\yaz-sdk\bin\*.dll" "$package\bin"
+          Copy-Item LICENSE "$package\licenses\PHPYAZ-LICENSE"
+          Copy-Item "$env:RUNNER_TEMP\yaz-sdk\LICENSE" "$package\licenses\YAZ-LICENSE"
+          Copy-Item "$env:RUNNER_TEMP\yaz-sdk\share" "$package\licenses\dependencies" -Recurse
+          Copy-Item workflow-tools\.github\windows-install.txt "$package\README.txt"
+          $extension = Join-Path $package 'ext\php_yaz.dll'
+          # Resolve YAZ dependencies from the bundle being uploaded.
+          $env:PATH = "$package\bin;" + (($env:PATH -split ';' |
+            Where-Object { $_ -ne "$env:RUNNER_TEMP\yaz-sdk\bin" }) -join ';')
           & $php -n -d "extension=$extension" -r 'exit(extension_loaded("yaz") ? 0 : 1);'
           if ($LASTEXITCODE -ne 0) { throw 'The YAZ extension could not be loaded' }
           $env:TEST_PHP_EXECUTABLE = $php
           Set-Location (Split-Path (Split-Path $php -Parent) -Parent)
           & $php -n run-tests.php -n -d "extension=$extension" --show-diff tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Create archive and SHA256 checksums
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          SOURCE_REF: ${{ inputs.tag || github.ref }}
+          PACKAGE_NAME: phpyaz-php${{ matrix.build.php }}-${{ matrix.build.ts }}-vs${{ matrix.build.vs }}-${{ matrix.arch }}-with-deps
+        run: |
+          $package = Join-Path $env:GITHUB_WORKSPACE 'windows-package'
+          @("PHPYAZ ref: $env:SOURCE_REF", "PHPYAZ commit: $env:SOURCE_SHA") |
+            Set-Content "$package\build-info.txt" -Encoding utf8
+          # Hash all bundled files, including ext/php_yaz.dll and runtime DLLs.
+          $checksums = Get-ChildItem $package -Recurse -File | Sort-Object FullName |
+            ForEach-Object {
+              $relative = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\', '/')
+              $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $relative"
+            }
+          $checksums | Set-Content "$package\SHA256SUMS" -Encoding ascii
+          New-Item -ItemType Directory -Force windows-artifacts | Out-Null
+          $archive = "windows-artifacts/$env:PACKAGE_NAME.zip"
+          Compress-Archive -Path "$package\*" -DestinationPath $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:PACKAGE_NAME.zip" | Set-Content "$archive.sha256" -Encoding ascii
+          "PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
+          $dllHash = (Get-FileHash "$package\ext\php_yaz.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DLL_SHA256=$dllHash" >> $env:GITHUB_ENV
+
+      - name: Upload extension and runtime libraries
+        id: package-upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: phpyaz-php${{ matrix.build.php }}-${{ matrix.build.ts }}-vs${{ matrix.build.vs }}-${{ matrix.arch }}-with-deps
+          path: windows-artifacts/
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: List downloadable artifact and checksums
+        env:
+          ARTIFACT_URL: ${{ steps.package-upload.outputs.artifact-url }}
+          PACKAGE_NAME: phpyaz-php${{ matrix.build.php }}-${{ matrix.build.ts }}-vs${{ matrix.build.vs }}-${{ matrix.arch }}-with-deps
+        run: |
+          @(
+            "### $env:PACKAGE_NAME"
+            ''
+            "[Download artifact]($env:ARTIFACT_URL) (ZIP bundle and SHA256 checksum file)."
+            ''
+            '| File | SHA256 |'
+            '| --- | --- |'
+            "| $env:PACKAGE_NAME.zip | $env:PACKAGE_SHA256 |"
+            "| ext/php_yaz.dll | $env:DLL_SHA256 |"
+            ''
+          ) | Add-Content $env:GITHUB_STEP_SUMMARY
 
       - name: Show build and test failures
         if: failure()

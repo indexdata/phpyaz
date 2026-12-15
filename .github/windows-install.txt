@@ -1,0 +1,25 @@
+PHPYAZ for Windows
+
+Choose the artifact matching your PHP minor version, architecture and thread
+safety (ts means ZTS/thread safe; nts means non-thread safe). Check php -i.
+
+The artifact contains a ZIP bundle and its .sha256 checksum file. Verify the
+ZIP with Get-FileHash -Algorithm SHA256 before extracting it. Inside the ZIP,
+SHA256SUMS lists the hashes of all files, including ext/php_yaz.dll.
+
+Copy ext/php_yaz.dll into PHP's extension_dir and add this to php.ini:
+
+    extension=php_yaz.dll
+
+Keep the DLLs in bin together in a dedicated directory and add that directory
+to the PATH used by PHP (including your web server or service). Restart the
+service after changing PATH. Keep the licenses directory with the package.
+The Microsoft Visual C++ Redistributable required by your PHP build must also
+be installed, using a version at least as recent as the YAZ build toolchain.
+
+Verify installation with php --ri yaz.
+
+YAZ is built from source as a shared library, with libxml2, libxslt and iconv.
+ICU and the stemmer library are not included. PHP 8.3 uses VS16 (VS2019),
+PHP 8.4 uses VS17 (VS2022), and PHP 8.6 uses VS18 (VS2026). PHP 8.3 and 8.4
+share the VS2022 YAZ C DLL; PHP 8.6 uses a VS2026 YAZ build.
