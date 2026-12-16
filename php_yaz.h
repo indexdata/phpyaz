@@ -6,7 +6,7 @@
 #ifndef PHP_YAZ_H
 #define PHP_YAZ_H
 
-#define PHP_YAZ_VERSION "1.2.5"
+#define PHP_YAZ_VERSION "1.2.6"
 
 #ifdef ZTS
 #include "TSRM.h"
