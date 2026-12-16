@@ -14,19 +14,19 @@ Find more information at:
   <email>adam@indexdata.dk</email>
   <active>yes</active>
  </lead>
- <date>2022-08-22</date>
- <time>11:12:00</time>
+ <date>2026-12-16</date>
+ <time>13:58:57</time>
  <version>
-  <release>1.2.4</release>
+  <release>1.2.6</release>
   <api>1.2.2</api>
  </version>
  <stability>
   <release>stable</release>
   <api>stable</api>
  </stability>
- <license uri="https://www.indexdata.com/licences/revised-bsd">revised BSD</license>
+ <license uri="https://spdx.org/licenses/BSD-3-Clause.html">BSD-3-Clause</license>
  <notes>
-  PIE
+  Fix compilation with PHP 8.6. Require PHP 7.0 or later and YAZ 5.1.0 or later.
  </notes>
  <contents>
   <dir name="/">
@@ -38,6 +38,7 @@ Find more information at:
    <file name="php_yaz.c" role="src" />
    <file name="php_yaz.h" role="src" />
    <file name="README.md" role="doc" />
+   <file name="WINDOWS_BUILD.md" role="doc" />
    <dir name="tests">
      <file name="connect.phpt" role="test"/>
      <file name="ccl.phpt" role="test"/>
